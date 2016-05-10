@@ -8,7 +8,7 @@ A pipeline is composed of at least two stages (a *source* and a *sink*). A stage
 
 ### pull
 
-The source must implement method `pull`:
+The source must implement member function `pull`:
 ```d
 size_t pull(T[] buf);
 ```
@@ -17,7 +17,7 @@ The sink owns a buffer and calls `source.pull` with a slice of this buffer so th
 
 ### push
 
-The sink must implement method `push`:
+The sink must implement member function `push`:
 ```d
 size_t push(const(T)[] buf);
 ```
@@ -26,7 +26,7 @@ The source owns a buffer, fills it with data and calls `sink.push` with a slice 
 
 ### peek
 
-The source must implement methods `peek` and `consume`:
+The source must implement member functions `peek` and `consume`:
 ```d
 const(T)[] peek(size_t n);
 void consume(size_t m);
@@ -37,6 +37,8 @@ This method is particularly suited for implementing parsers. The sink requests t
 When the sink is done with processing the current slice, it calls `source.consume` to remove `m` first elements from the stream.
 
 ### alloc
+
+The sink must implement the member functions `alloc` and `commit`:
 
 ```d
 bool alloc(ref T[], size_t n);
