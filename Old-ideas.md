@@ -1,5 +1,3 @@
-# API design
-
 ## Basics
 
 Flod identifies four methods of passing stream data between source and sink.
