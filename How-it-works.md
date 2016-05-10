@@ -63,7 +63,7 @@ I have experimented with making all attribute arguments template arguments, but 
 
 Again, a filter that uses active methods on both ends (i.e. peek or pull on input and push or alloc on output) is a driver and must implement member function `run`.
 
-## Pipeline composition
+## Schema
 
 Stages are added to a pipeline using free function `pipe` or member function `pipe` of `struct Schema`, both defined in module `flod.pipeline`.
 
@@ -91,3 +91,21 @@ auto transmogrify(S schema, double coeff)
 A *schema* collects all stages and their constructor argument tuples, and the function `pipe` is used to append stages to a schema. It is called schema because it contains all the information (static and dynamic) needed to construct a pipeline but it is not yet an object that would be able to process any data.
 
 Struct template `Schema` is defined in `flod.pipeline` and it keeps the sequence of stages as a tuple of aliases, and the arguments to be passed to stage constructors as a tuple of expression tuples.
+
+You don't need to know anything about schemas when writing programs using existing stages.
+
+## Pipeline instantiation
+
+When the stage appended to a schema is a sink, the pipeline is instantiated. It is only now that each stage (a struct template) is transformed into a concrete type. The instantiated pipeline is represented by `struct Pipeline` in `flod.pipeline`. It contains just a straight tuple of all concrete stage structs.
+
+The template mixin `Context` inserts some necessary declarations into the stage's body. Let's focus on just four of them for now:
+
+```d
+alias InputElementType;
+alias OutputElementType;
+@property ref auto source()();
+@property ref auto sink()();
+```
+
+`InputElementType` and `OutputElementType` are the actual (unqualified) types of element received from the source and passed to the sink, respectively. If you specified them explicitly (in stage attributes), they are the same as what you specified. Otherwise, they are aliased to whatever was inferred based on the types declared by the adjacent stages in the pipeline. It is a compilation error if a stage requires an input element type that is different than the output element type from the previous stage.
+
