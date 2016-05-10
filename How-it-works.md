@@ -1,9 +1,64 @@
-## Stages
+## Source, sink and filter
 
-Pipeline is composed of at least two stages (a source and a sink). Each stage is defined as a struct template, which you implement like this:
+A pipeline is composed of at least two stages (a *source* and a *sink*). A stage that produces data to be processed by the next stage of the pipeline is a source. A stage that consumes data produced by the previous stage is a sink. Between the source and the sink there can be any number of *filters*. A filter consumes data produced by its source, transforms it in some way, and outputs the product of the transformation to be processed by its sink. A filter can be seen as a stage that is both a sink and a source.
+
+## Methods
+
+**flod** identifies four methods of passing data between stages of a pipeline. They are enumerated in `flod.traits.Method`. The following methods are supported:
+
+### pull
+
+The source must implement method `pull`:
+```d
+size_t pull(T[] buf);
+```
+
+The sink owns a buffer and calls `source.pull` with a slice of this buffer so that the source fills it with data. The source needs to return the number of elements actually written. Any number less than `buf.length` means end of stream.
+
+### push
+
+The sink must implement method `push`:
+```d
+size_t push(const(T)[] buf);
+```
+
+The source owns a buffer, fills it with data and calls `sink.push` with a slice of this buffer so that the sink processes the data. The sink needs to return the number of elements actually processed. Any number less than `buf.length` means that the sink received enough data to finish its job and doesn't want more.
+
+### peek
+
+The source must implement methods `peek` and `consume`:
+```d
+const(T)[] peek(size_t n);
+void consume(size_t m);
+```
+
+This method is particularly suited for implementing parsers. The sink requests that at least `n` elements of the stream be accessible in a contiguous slice of memory by calling `source.peek`. The source may return a slice larger than that if it's readily available, but any smaller slice means that end of stream was encountered and the slice contains all the remaining data.
+
+When the sink is done with processing the current slice, it calls `source.consume` to remove `m` first elements from the stream.
+
+### alloc
 
 ```d
-<flod stage attributes>
+bool alloc(ref T[], size_t n);
+size_t commit(size_t m);
+```
+
+The source calls `sink.alloc` to request a writable slice that can accomodate at least `n` elements.
+The source writes to the obtained slice and calls `sink.commit` to tell the sink that `m` elements are ready to be processed. If `commit` returns anything less than `m`, it means that the sink doesn't want more data.
+
+Note: I don't like this API and I'm not sure what to do if the sink is not capable of allocating an `n`-element slice but can return a smaller one. There are a few cases to consider here:
+
+- The sink cannot return a contiguous slice *at the moment*, but it we able to do so in the future. This happens in `parallel()` and in this case `alloc` blocks until the buffer will be available. This seems reasonable as it is consistent with other methods.
+- The sink will never be able to return a contiguous slice of that size (e.g. it uses a fixed-size buffer, possibly a hardware-mmapped one, that is smaller).
+  - Should we return the largest available slice or just throw?
+- The sink could allocate a large enough slice but it already knows it will only process some part of it and won't need any further data.
+
+## Stages
+
+Each stage is defined as a struct template, which you implement like this:
+
+```d
+<stage attributes>
 struct SomeStage(alias Context, A...) {
     mixin Context!A;
 
@@ -11,7 +66,9 @@ struct SomeStage(alias Context, A...) {
 }
 ```
 
-Using stage attributes is like declaring that a class implements an interface. Available attributes are `@source`, `@sink` and `@filter` (all defined in flod.traits), and they require that you specify a method used to pass data between stages (`enum Method`: `pull`, `peek`, `push`, and `alloc`). Specifying input and output type is optional (it can be inferred from what previous or next stage declares), but recommended.
+Using stage attributes is like declaring that a class implements an interface, except that there is no run-time polymorphism. The attributes are required so that flod can check if stages can be connected directly or an adapter needs to be inserted between them. Making the interface explicit rather than detected by introspection (as first draft versions of flod did) also makes the code self-documented and gives more sensible error messages in case something goes wrong.
+
+Available attributes are `@source`, `@sink` and `@filter` (all defined in flod.traits), and they require that you specify which method is used to pass data between stages (`enum Method`: `pull`, `peek`, `push`, and `alloc`). Specifying input and output type is optional (it can be inferred from what previous or next stage declares), but recommended.
 
 Push and pull work just like functions `write` and `read` on file descriptors, and I'll describe all methods in more detail later.
 
@@ -96,9 +153,8 @@ You don't need to know anything about schemas when writing programs using existi
 
 ## Pipeline instantiation
 
-When the stage appended to a schema is a sink, the pipeline is instantiated. It is only now that each stage (a struct template) is transformed into a concrete type. The instantiated pipeline is represented by `struct Pipeline` in `flod.pipeline`. It contains just a straight tuple of all concrete stage structs.
-
-The template mixin `Context` inserts some necessary declarations into the stage's body. Let's focus on just four of them for now:
+When the stage appended to a schema is a sink-only stage, the pipeline is instantiated. It is only now that each stage (up to now a struct template) is transformed into a concrete type. A pipeline instance is represented by `struct Pipeline`, that contains a tuple of all these concrete stage structs. Each of them is instantiated from a struct template by passing the resolved input and output element types as well as the type of the entire `Pipeline` as arguments to template mixin `Context`.
+Based on these types, the template mixin `Context` inserts some necessary declarations into the stage's body. Let's focus on just four of them for now:
 
 ```d
 alias InputElementType;
@@ -109,3 +165,4 @@ alias OutputElementType;
 
 `InputElementType` and `OutputElementType` are the actual (unqualified) types of element received from the source and passed to the sink, respectively. If you specified them explicitly (in stage attributes), they are the same as what you specified. Otherwise, they are aliased to whatever was inferred based on the types declared by the adjacent stages in the pipeline. It is a compilation error if a stage requires an input element type that is different than the output element type from the previous stage.
 
+`source` and `sink` are properties that give the stage access to the previous and next stage, respectively. 
