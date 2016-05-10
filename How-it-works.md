@@ -11,7 +11,7 @@ struct SomeStage(alias Context, A...) {
 }
 ```
 
-Using stage attributes is like declaring that a class implements an interface. Available attributes are @source, @sink and @filter (all defined in flod.traits), and they require that you specify a method used to pass data between stages (`enum Method`: `pull`, `peek`, `push`, and `alloc`). Specifying input and output type is optional (it can be inferred from what previous or next stage declares), but recommended.
+Using stage attributes is like declaring that a class implements an interface. Available attributes are `@source`, `@sink` and `@filter` (all defined in flod.traits), and they require that you specify a method used to pass data between stages (`enum Method`: `pull`, `peek`, `push`, and `alloc`). Specifying input and output type is optional (it can be inferred from what previous or next stage declares), but recommended.
 
 Push and pull work just like functions `write` and `read` on file descriptors, and I'll describe all methods in more detail later.
 
@@ -66,3 +66,28 @@ Again, a filter that uses active methods on both ends (i.e. peek or pull on inpu
 ## Pipeline composition
 
 Stages are added to a pipeline using free function `pipe` or member function `pipe` of `struct Schema`, both defined in module `flod.pipeline`.
+
+The convention is that once you implement a stage as a struct template (as shown in previous section), you would use a factory function to build a pipeline with this stage. For sources, you'd write:
+
+```d
+auto produce(string foo, int bar)
+{
+    import flod.pipeline : pipe;
+    return .pipe!MyProducer(foo, bar);
+}
+```
+
+And for filters and sinks:
+
+```d
+import flod.pipeline : isSchema;
+auto transmogrify(S schema, double coeff)
+    if (isSchema!S)
+{
+    return schema.pipe!Transmogrifier(coeff);
+}
+```
+
+A *schema* collects all stages and their constructor argument tuples, and the function `pipe` is used to append stages to a schema. It is called schema because it contains all the information (static and dynamic) needed to construct a pipeline but it is not yet an object that would be able to process any data.
+
+Struct template `Schema` is defined in `flod.pipeline` and it keeps the sequence of stages as a tuple of aliases, and the arguments to be passed to stage constructors as a tuple of expression tuples.
