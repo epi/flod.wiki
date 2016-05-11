@@ -141,6 +141,13 @@ auto transmogrify(S schema, double coeff)
 }
 ```
 
+With UFCS, this allows chained calls like with ranges:
+
+```d
+import flod : discard; // a null sink
+produce("foo", 42).transmogrify(1.337).discard();
+```
+
 A *schema* collects all stages and their constructor argument tuples, and the function `pipe` is used to append stages to a schema. It is called schema because it contains all the information (static and dynamic) needed to construct a pipeline but it is not yet an object that would be able to process any data.
 
 Struct template `Schema` is defined in `flod.pipeline` and it keeps the sequence of stages as a tuple of aliases, and the arguments to be passed to stage constructors as a tuple of expression tuples.
@@ -149,7 +156,7 @@ You don't need to know anything about schemas when writing programs using existi
 
 ## Pipeline instantiation
 
-When the stage appended to a schema is a sink-only stage, the pipeline is instantiated. It is only now that each stage (up to now a struct template) is transformed into a concrete type. A pipeline instance is represented by `struct Pipeline`, that contains a tuple of all these concrete stage structs. Each of them is instantiated from a struct template by passing the resolved input and output element types as well as the type of the entire `Pipeline` as arguments to template mixin `Context`.
+The pipeline is instantiated if the stage appended to the schema using `Schema.pipe` is a sink-only stage. It is only now that each stage (up to now a struct template) is transformed into a concrete type. A pipeline instance is represented by `struct Pipeline`, that contains a tuple of all these concrete stage structs. Each of them is instantiated from a struct template by passing the resolved input and output element types as well as the type of the entire `Pipeline` as arguments to template mixin `Context`.
 Based on these types, the template mixin `Context` inserts some necessary declarations into the stage's body. Let's focus on just four of them for now:
 
 ```d
@@ -162,3 +169,69 @@ alias OutputElementType;
 `InputElementType` and `OutputElementType` are the actual (unqualified) types of element received from the source and passed to the sink, respectively. If you specified them explicitly (in stage attributes), they are the same as what you specified. Otherwise, they are aliased to whatever was inferred based on the types declared by the adjacent stages in the pipeline. It is a compilation error if a stage requires an input element type that is different than the output element type from the previous stage.
 
 `source` and `sink` are properties that give the stage access to the previous and next stage, respectively. 
+
+Once the types of all stages and the `Pipeline` are resolved, an instance of `Pipeline` is created on the stack. Constructors are then called for all stages. Every stage's sink and source are constructed *before* that stage.
+After that, driver's `run` member function is called to perform all the processing.
+
+## Implicit adapters
+
+Suppose we have a `@source(Method.pull)` and a `@sink(Method.push)`. We can't connect them directly because none of them is aware of the need to call the other, and there is no buffer that could be filled by `pull` and passed to `push`.
+
+One solution to that would be to insert a filter that would drive the pipeline and pass unchanged data from the source to the sink until either of them signals end-of-stream.
+```d
+@filter(Method.pull, Method.push)
+struct PullPush(alias Context, A...) {
+    mixin Context!A;
+    void run() {
+        auto buf = new InputElementType[4096];
+        size_t n;
+        do {
+            n = source.pull(buf);
+            if (n > 0)
+                n = sink.push(buf[0 .. n]);
+        } while (n == 4096);
+    }
+}
+```
+
+Fortunately, this (and the other 11) adapters are already implemented in `flod.adapter`, allowing any incompatible stages to be connected.
+
+What's even better, flod detects that a pair of stages cannot be connected directly and automatically inserts the appropriate default adapter upon pipeline instantiation. Currently, the implicitly inserted adapters use buffers allocated with `std.experimental.allocator.mallocator` but it's possible to specify an adapter explicitly and pass it a buffer implementation based on a different allocator.
+
+## Pipelines with multiple drivers
+
+Now suppose there is a `@source(Method.push)` and a `@sink(Method.pull)`. Both stages are drivers. The source implements `run` which calls its sink's `push` with consecutive slices of the stream. The sink also implements `run` and it calls its source's `pull`, receiving the stream in chunks. Connecting these two stages is possible, but a bit more complex than in the pull-push case.
+
+First, we need a way to execute two or more drivers concurrently. In D, there are at least two standard ways of doing that – every extra driver can be run in a fiber (`core.thread.Fiber`) or a thread (`core.thread.Thread`).
+
+Next, we need to define the hierarchy of drivers, i.e. which driver should be the *primary driver*, called first when the pipeline is instantiated, and in what order the other drivers will be spawned. Although virtually any order could be made to work (except for pipelines with external drivers, see below), flod runs drivers right-to-left, with the rightmost driver as the primary one.
+
+Finally, having a pipeline with `N` drivers implies that there are `N-1` passive filters, i.e. filters that use passive methods on both ends (push or alloc on input, pull or peek on output). Each passive filter needs to take care of spawning the next driver. The template mixin `Context` inserts a special property into the stage declaration that gives access to it:
+```d
+@property ref auto nextDriver()();
+```
+
+Flod requires that a passive filter implements member function `spawn` that uses this property to run the next driver, e.g. in a fiber:
+```d
+void spawn()()
+{
+    import core.thread : Fiber;
+    this.secondary = new Fiber({ nextDriver.run(); });
+}
+```
+or in a thread:
+```d
+void spawn()()
+{
+    import core.thread : Thread;
+    this.secondary = new Thread({ nextDriver.run(); });
+}
+```
+
+The passive filter's member functions are now called from both drivers' contexts. With fibers, the passive filter needs to switch between these contexts explicitly, when the sink starves or when the source produces enough data to serve current sink's request. With threads, the passive filter needs to ensure synchronization between them.
+
+Four of the default adapters implemented in `flod.adapter` are passive filters that just pass unchanged data from source to sink, and they are all based on fibers. These are: `pushPull`, `pushPeek`, `allocPull` and `allocPeek`. In our example, connecting the push-source to the pull-sink would make flod insert a `pushPull` adapter implicitly.
+
+## Stages implementing multiple methods
+
+## External drivers
