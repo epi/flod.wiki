@@ -74,15 +74,9 @@ Available attributes are `@source`, `@sink` and `@filter` (all defined in flod.t
 
 Push and pull work just like functions `write` and `read` on file descriptors, and I'll describe all methods in more detail later.
 
-A source implementing the `pull` method would be declared with attribute `@source!ubyte(Method.pull)`, and you need to implement member function `pull` as follows:
+A source implementing the `pull` method would be declared with attribute `@source!ubyte(Method.pull)`, and you need to implement member function `pull` as defined in previous section.
 
-```d
-size_t pull(ubyte[] buf);
-```
-
-This function must fill `buf` with consecutive elements of the stream and return the number of elements written – any value less than `buf.length` means end of stream.
-
-A pull sink will be declared with `@sink(Method.pull)` (if it can accept elements of any type), or `@sink!ubyte(Method.pull)`, if you want it to accept only `ubyte`s. A pull sink must call its source's member function `pull`, and the convention I've adopted is that it processes the entire stream within a loop (which ends when the source returns something `<buf.length`). The loop must be implemented in member function `run`. Stages that implement `run` and do all their processing there are called *drivers*.
+A pull sink would be declared with `@sink(Method.pull)` (if it can accept elements of any type), or `@sink!ubyte(Method.pull)`, if you want it to accept only `ubyte`s. A pull sink must call its source's member function `pull`, and the convention I've adopted is that it processes the entire stream within a loop (which ends when the source returns something `<buf.length`). The loop must be implemented in member function `run`. Stages that implement `run` and do all their processing there are called *drivers*.
 
 So a pull sink that reads the entire stream and does nothing with it would look like:
 
