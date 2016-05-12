@@ -234,4 +234,46 @@ Four of the default adapters implemented in `flod.adapter` are passive filters t
 
 ## Stages implementing multiple methods
 
+You can decorate stage declaration with more than one stage attribute (`@source`, `@filter` and `@sink`), as long as the only thing that changes is the methods used.
+
+```d
+@filter(ubyte, ubyte)(Method.pull)
+@filter(Method.peek, Method.pull)   // fine, no need to repeat types
+struct Stage(alias Context, A...) { /* ... */ }
+// Stage can be either a pull-pull or peek-pull filter.
+```
+
+```d
+@sink(double)(Method.push)
+@sink(int)(Method.alloc)  // error, conflicting types
+struct Stage(alias Context, A...) { /* ... */ }
+```
+
+```d
+@filter(Method.pull)
+@source(Method.peek)      // error, a stage can't be a filter
+                          // and a source at the same time
+struct Stage(alias Context, A...) { /* ... */ }
+```
+
+When multiple methods (or method pairs, for filters) are available for a stage, flod chooses the one that will minimize the global cost of implicit adapters in the pipeline. The cost is currently computed based on some arbitrary constants for each type of adapter. Cost of direct connection is 0. Copying data or switching contexts increase this cost. Of course, copying is not always equally expensive. For example, in a pipe with a decompressor that decompresses a heavily compressed stream, copying on the compressed side will take much less time than on the uncompressed side. You can override the computed set of adapters by inserting appropriate adapters manually.
+
+TODO: Tweaking the set of adapters would be easier if flod had an option to show which methods were chosen and what adapters were added. It's quite easy to implement, it was there in some early versions.
+
+The `Context` mixin adds two `enum`s that should be used to enable parts of the stage implementation specific for a given method or pair of methods. For example:
+
+```d
+static if (inputMethod == Method.push && outputMethod == Method.push) {
+    size_t push(const(InputElementType)[] chunk) {
+        return sink.push(chunk);
+    }
+} else static if (inputMethod == Method.pull && outputMethod == Method.pull) {
+    size_t pull(InputElementType[] chunk) {
+        return source.pull(chunk);
+    }
+}
+```
+
+The main application of this feature is when the stage does something simple and the cost of added adapters would be irrationally high compared to that. See `take` in package `flod`.
+
 ## External drivers
