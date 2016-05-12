@@ -274,6 +274,14 @@ static if (inputMethod == Method.push && outputMethod == Method.push) {
 }
 ```
 
-The main application of this feature is when the stage does something simple and the cost of added adapters would be irrationally high compared to that. See `take` in package `flod`.
+The main application of this feature is when the stage does something simple and the cost of added adapters would be irrationally high compared to that. See `take` in package `flod` for an example.
 
 ## External drivers
+
+In order to allow using pipelines as input or output ranges, there is a special case of source or sink drivers that do not implement `run`, but instead they implement either output range interface (sources) or input range interface (sinks). It's an error if both source and sink are non-runnable drivers.
+
+In case the source or the sink is an active one, but implements range interface instead of member function `run`, the pipeline is not instantiated on the stack, but a reference counted object is created using some default allocator (currently hardcoded to mallocator) and returned from `Schema.pipe` when the final stage (sink) is appended.
+
+An output range pipeline uses the source as primary driver, and the remaining drivers are spawned left-to-right. There were a few complications with that, most of them are already solved. The only wan that remains only partially solved is that when some fiber-based passive filters are used, some data written to the output range may be stuck in a passive filter's buffer, while its sink waits for `peek` or `pull` to return the requested number of elements. The current solution is to flush the pipeline in the desctructor by calling `stop` on each passive filter so that it can tell the sink-driven side there is no more data, and terminate the fiber or thread. There should probably be a way to flush the output range earlier.
+
+See `flod.range` for example implementations.
